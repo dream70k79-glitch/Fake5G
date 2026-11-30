@@ -1,0 +1,88 @@
+name: Build Fake5G
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/fake5g app/src/main/assets
+          cat > settings.gradle <<'X'
+          pluginManagement {
+            repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+            repositories { google(); mavenCentral(); maven { url 'https://api.xposed.info/' } }
+          }
+          include ':app'
+          X
+          cat > build.gradle <<'X'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          X
+          cat > app/build.gradle <<'X'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.fake5g'
+            compileSdk 34
+            defaultConfig {
+              applicationId 'com.fake5g'
+              minSdk 27
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+            }
+          }
+          dependencies { compileOnly 'de.robv.android.xposed:api:82' }
+          X
+          cat > app/src/main/AndroidManifest.xml <<'X'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Fake 5G">
+              <meta-data android:name="xposedmodule" android:value="true"/>
+              <meta-data android:name="xposeddescription" android:value="Show 5G instead of 4G (cosmetic)"/>
+              <meta-data android:name="xposedminversion" android:value="82"/>
+              <meta-data android:name="xposedscope" android:value="com.android.systemui"/>
+            </application>
+          </manifest>
+          X
+          echo 'com.fake5g.Hook' > app/src/main/assets/xposed_init
+          cat > app/src/main/java/com/fake5g/Hook.java <<'X'
+          package com.fake5g;
+
+          import android.widget.TextView;
+          import de.robv.android.xposed.IXposedHookLoadPackage;
+          import de.robv.android.xposed.XC_MethodHook;
+          import de.robv.android.xposed.XposedHelpers;
+          import de.robv.android.xposed.callbacks.XC_LoadPackage;
+
+          public class Hook implements IXposedHookLoadPackage {
+              @Override
+              public void handleLoadPackage(XC_LoadPackage.LoadPackageParam p) {
+                  if (!p.packageName.equals("com.android.systemui")) return;
+                  XposedHelpers.findAndHookMethod(TextView.class, "setText",
+                      CharSequence.class, TextView.BufferType.class, boolean.class, int.class,
+                      new XC_MethodHook() {
+                          @Override
+                          protected void beforeHookedMethod(MethodHookParam m) {
+                              if (m.args[0] == null) return;
+                              String s = m.args[0].toString().trim();
+                              if (s.equals("4G") || s.equals("4G+") || s.equals("LTE")) {
+                                  m.args[0] = "5G";
+                              }
+                          }
+                      });
+              }
+          }
+          X
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fake5G
+          path: app/build/outputs/apk/debug/app-debug.apk
